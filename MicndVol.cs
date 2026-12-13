@@ -104,6 +104,7 @@ internal sealed class TrayWindow : Form
     {
         Text = "MicndVol";
         ClientSize = new Size(380, 397);
+        AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
         Font = new Font("Segoe UI", 10);
         BackColor = Color.White;
@@ -534,9 +535,18 @@ internal sealed class TrayWindow : Form
 
     private Point Fit(Rectangle bounds, Point anchor)
     {
+        int gap = Math.Max(6, Font.Height / 2);
+        int x = anchor.X - Width / 2;
+        int y = anchor.Y - Height - gap;
+        if (anchor.Y < bounds.Top) y = bounds.Top + gap;
+        if (anchor.X < bounds.Left || anchor.X >= bounds.Right)
+        {
+            x = anchor.X < bounds.Left ? bounds.Left + gap : bounds.Right - Width - gap;
+            y = anchor.Y - Height / 2;
+        }
         return new Point(
-            Math.Max(bounds.Left, Math.Min(bounds.Right - Width, anchor.X - Width / 2)),
-            Math.Max(bounds.Top, Math.Min(bounds.Bottom - Height, anchor.Y - Height - 8)));
+            Math.Max(bounds.Left, Math.Min(bounds.Right - Width, x)),
+            Math.Max(bounds.Top, Math.Min(bounds.Bottom - Height, y)));
     }
 
     private void RefreshDevices(ComboBox combo, Flow flow)
