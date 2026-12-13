@@ -3,10 +3,15 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+  release:
+    types: [published]
   pull_request:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   build:
     runs-on: windows-latest
@@ -37,5 +42,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create $env:GITHUB_REF_NAME dist/MicndVol.exe dist/MicndVol.exe.sha256 --verify-tag --title "MicndVol $env:GITHUB_REF_NAME" --generate-notes
+          gh release view $env:GITHUB_REF_NAME --json tagName > $null 2>&1
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:GITHUB_REF_NAME dist/MicndVol.exe dist/MicndVol.exe.sha256 --clobber
+          } else {
+            gh release create $env:GITHUB_REF_NAME dist/MicndVol.exe dist/MicndVol.exe.sha256 --verify-tag --title "MicndVol $env:GITHUB_REF_NAME" --generate-notes
+          }
           if ($LASTEXITCODE -ne 0) { throw 'Release failed' }
