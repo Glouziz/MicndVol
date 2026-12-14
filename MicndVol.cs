@@ -89,16 +89,12 @@ internal sealed class TrayWindow : Form
     private Color surface;
     private bool updating;
     private int target;
-    private bool restoreLevel;
-    private bool targetInitialized;
     private string microphoneId;
     private string speakerId;
     private string pendingMicId;
     private string pendingSpeakerId;
     private int pendingMicLevel;
     private int pendingSpeakerLevel;
-    private bool micLevelDirty;
-    private const string SettingsKey = @"Software\MicVol";
 
     public TrayWindow()
     {
@@ -185,17 +181,27 @@ internal sealed class TrayWindow : Form
         SetPopupShape();
         ApplyTheme();
         volumeWrites.Interval = 50;
-        volumeWrites.Tick += delegate { FlushVolume(false); };
+        volumeWrites.Tick += delegate { FlushVolume(); };
 
-        LoadSettings();
         hold.CheckedChanged += delegate
         {
-            if (hold.Checked)
+            if (!hold.Checked) return;
+            Run(delegate
             {
-                target = volume.Value;
-                targetInitialized = true;
-            }
-            SaveSettings();
+                string current = audio.DefaultId(Flow.Capture);
+                if (current == null || current != microphoneId)
+                {
+                    hold.Checked = false;
+                    UpdateVolume();
+                    return;
+                }
+                try { target = audio.Volume(current, null); }
+                catch (COMException)
+                {
+                    hold.Checked = false;
+                    throw;
+                }
+            });
         };
 
         lightTaskbar = ReadLightTaskbar();
@@ -247,7 +253,7 @@ internal sealed class TrayWindow : Form
         {
             if (animation.Enabled) return;
             RefreshTrayIcon();
-            if ((Visible && opening) || hold.Checked || restoreLevel)
+            if ((Visible && opening) || hold.Checked)
                 Run(delegate
                 {
                     if (!volume.Capture) UpdateVolume();
@@ -294,7 +300,7 @@ internal sealed class TrayWindow : Form
         if (help.Visible) help.Hide();
     }
 
-    private void FlushVolume(bool save = true)
+    private void FlushVolume()
     {
         volumeWrites.Stop();
         if (pendingMicId != null)
@@ -303,8 +309,8 @@ internal sealed class TrayWindow : Form
             pendingMicId = null;
             Run(delegate
             {
-                audio.SetVolume(id, pendingMicLevel);
-                micLevelDirty = true;
+                if (id == audio.DefaultId(Flow.Capture))
+                    audio.SetVolume(id, pendingMicLevel);
             });
         }
         if (pendingSpeakerId != null)
@@ -312,11 +318,6 @@ internal sealed class TrayWindow : Form
             string id = pendingSpeakerId;
             pendingSpeakerId = null;
             Run(delegate { audio.SetVolume(id, pendingSpeakerLevel); });
-        }
-        if (save && micLevelDirty)
-        {
-            micLevelDirty = false;
-            SaveSettings();
         }
     }
 
@@ -398,7 +399,7 @@ internal sealed class TrayWindow : Form
         HideFixationTip();
         opening = false;
         Animate();
-        if (pendingMicId != null || pendingSpeakerId != null || micLevelDirty)
+        if (pendingMicId != null || pendingSpeakerId != null)
             BeginInvoke((MethodInvoker)delegate { FlushVolume(); });
     }
 
@@ -610,6 +611,7 @@ internal sealed class TrayWindow : Form
     private void UpdateVolume()
     {
         string id = audio.DefaultId(Flow.Capture);
+        if (id != microphoneId) hold.Checked = false;
         if (Visible && !microphones.DroppedDown) SelectDevice(microphones, id);
         microphoneId = id;
         volume.Enabled = hold.Enabled = id != null;
@@ -620,51 +622,14 @@ internal sealed class TrayWindow : Form
         }
 
         int level = audio.Volume(id, null);
-        if (!targetInitialized)
-        {
-            target = level;
-            targetInitialized = true;
-            SaveSettings();
-        }
-        if ((hold.Checked || restoreLevel) && level != target)
+        if (hold.Checked && level != target)
         {
             level = audio.Volume(id, target);
         }
-        restoreLevel = false;
         if (!volume.Capture) volume.Value = level;
         percent.Text = level + "%";
     }
 
-    private void LoadSettings()
-    {
-        hold.Checked = true;
-        using (RegistryKey key = Registry.CurrentUser.OpenSubKey(SettingsKey))
-        {
-            if (key == null) return;
-            var storedLevel = key.GetValue("Volume") as int?;
-            if (!storedLevel.HasValue || storedLevel.Value < 0 || storedLevel.Value > 100) return;
-            target = storedLevel.Value;
-            targetInitialized = true;
-            restoreLevel = true;
-            hold.Checked = Equals(key.GetValue("Hold"), 1);
-        }
-    }
-
-    private void SaveSettings()
-    {
-        try
-        {
-            using (RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKey))
-            {
-                key.SetValue("Volume", target);
-                key.SetValue("Hold", hold.Checked ? 1 : 0);
-            }
-        }
-        catch (UnauthorizedAccessException)
-        {
-            MessageBox.Show(this, Ui.Text("Windows не разрешила сохранить настройки MicndVol.", "Windows did not allow MicndVol to save its settings."), "MicndVol");
-        }
-    }
 
     private void Run(Action operation)
     {
@@ -749,7 +714,7 @@ internal sealed class TrayWindow : Form
 
 internal sealed class FixationTip : Form
 {
-    public static readonly string Description = Ui.Text("Фиксирует громкость на уровне ползунка.\nЕсли другое приложение изменит её,\nMicndVol вернёт выбранный уровень.", "Keeps the microphone at the selected level.\nIf another app changes it, MicndVol restores it.");
+    public static readonly string Description = Ui.Text("Возвращает выбранную громкость,\nесли её меняет другое приложение.\nСбрасывается при смене микрофона или выходе.", "Restores the selected microphone level\nif another app changes it.\nResets when you switch microphones or exit.");
     private const TextFormatFlags TextFlags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
     private Color outline;
     private int padding;
