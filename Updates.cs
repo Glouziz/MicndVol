@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
@@ -37,7 +37,7 @@ internal sealed class UpdateService : IDisposable
         if (busy || disposed) return;
         busy = true;
         menu.Enabled = false;
-        menu.Text = "Проверка обновлений…";
+        menu.Text = Ui.Text("Проверка обновлений…", "Checking for updates…");
         try
         {
             Release release;
@@ -45,7 +45,7 @@ internal sealed class UpdateService : IDisposable
             {
                 if (response.StatusCode == HttpStatusCode.NotFound)
                 {
-                    if (manual) MessageBox.Show("Опубликованных обновлений пока нет.", "MicndVol");
+                    if (manual) MessageBox.Show(Ui.Text("Опубликованных обновлений пока нет.", "No updates have been published yet."), "MicndVol");
                     return;
                 }
                 response.EnsureSuccessStatusCode();
@@ -56,24 +56,24 @@ internal sealed class UpdateService : IDisposable
             Version latest;
             if (release == null || release.draft || release.prerelease ||
                 !Version.TryParse((release.tag_name ?? "").TrimStart('v'), out latest))
-                throw new InvalidDataException("Сервер вернул некорректную версию.");
+                throw new InvalidDataException(Ui.Text("Сервер вернул некорректную версию.", "The server returned an invalid version."));
             // Build and revision may be omitted in a release tag.
             latest = new Version(latest.Major, latest.Minor, Math.Max(0, latest.Build), Math.Max(0, latest.Revision));
             if (latest <= CurrentVersion)
             {
-                if (manual) MessageBox.Show("Установлена последняя версия " + CurrentVersion.ToString(3) + ".", "MicndVol");
+                if (manual) MessageBox.Show(Ui.Text("Установлена последняя версия ", "You have the latest version, ") + CurrentVersion.ToString(3) + ".", "MicndVol");
                 return;
             }
             Asset executable = FindAsset(release, "MicndVol.exe");
             Asset checksum = FindAsset(release, "MicndVol.exe.sha256");
             ValidateAsset(executable, release.tag_name);
             ValidateAsset(checksum, release.tag_name);
-            if (MessageBox.Show("Доступна версия " + latest.ToString(3) +
-                ".\n\nСкачать и установить обновление? MicndVol перезапустится, настройки сохранятся.",
-                "Обновление MicndVol", MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes)
+            if (MessageBox.Show(Ui.Text("Доступна версия ", "Version available: ") + latest.ToString(3) +
+                Ui.Text(".\n\nСкачать и установить обновление? MicndVol перезапустится, настройки сохранятся.", ".\n\nDownload and install the update? MicndVol will restart and keep your settings."),
+                Ui.Text("Обновление MicndVol", "MicndVol update"), MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes)
                 return;
 
-            menu.Text = "Загрузка обновления…";
+            menu.Text = Ui.Text("Загрузка обновления…", "Downloading update…");
             string folder = Path.Combine(Path.GetTempPath(), "MicndVol-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(folder);
             bool launched = false;
@@ -81,7 +81,7 @@ internal sealed class UpdateService : IDisposable
             {
                 string hashText = (await client.GetStringAsync(checksum.browser_download_url)).Trim();
                 string expected = hashText.Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)[0];
-                if (!IsHash(expected)) throw new InvalidDataException("Некорректная контрольная сумма.");
+                if (!IsHash(expected)) throw new InvalidDataException(Ui.Text("Некорректная контрольная сумма.", "Invalid checksum."));
                 string staged = Path.Combine(folder, "MicndVol.new.exe");
                 using (var response = await client.GetAsync(executable.browser_download_url, HttpCompletionOption.ResponseHeadersRead))
                 {
@@ -95,15 +95,15 @@ internal sealed class UpdateService : IDisposable
                         while ((count = await input.ReadAsync(buffer, 0, buffer.Length)) > 0)
                         {
                             total += count;
-                            if (total > 32 * 1024 * 1024) throw new InvalidDataException("Файл обновления слишком большой.");
+                            if (total > 32 * 1024 * 1024) throw new InvalidDataException(Ui.Text("Файл обновления слишком большой.", "The update file is too large."));
                             await output.WriteAsync(buffer, 0, count);
                         }
                     }
                 }
                 if (!String.Equals(Hash(staged), expected, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("Контрольная сумма обновления не совпала.");
+                    throw new InvalidDataException(Ui.Text("Контрольная сумма обновления не совпала.", "The update checksum did not match."));
                 if (AssemblyName.GetAssemblyName(staged).Version != latest)
-                    throw new InvalidDataException("Версия файла не совпала с релизом.");
+                    throw new InvalidDataException(Ui.Text("Версия файла не совпала с релизом.", "The file version did not match the release."));
                 string current = Application.ExecutablePath;
                 // Probe write access before stopping the running application.
                 string probe = Path.Combine(Path.GetDirectoryName(current), ".MicndVol-" + Guid.NewGuid().ToString("N"));
@@ -124,8 +124,8 @@ internal sealed class UpdateService : IDisposable
         }
         catch (Exception error)
         {
-            if (!disposed && (manual || busy && menu.Text == "Загрузка обновления…"))
-                MessageBox.Show("Не удалось обновить MicndVol.\n\n" + error.Message,
+            if (!disposed && (manual || busy && menu.Text == Ui.Text("Загрузка обновления…", "Downloading update…")))
+                MessageBox.Show(Ui.Text("Не удалось обновить MicndVol.\n\n", "Could not update MicndVol.\n\n") + error.Message,
                     "MicndVol", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         finally
@@ -134,7 +134,7 @@ internal sealed class UpdateService : IDisposable
             if (!disposed)
             {
                 menu.Enabled = true;
-                menu.Text = "Проверить обновления";
+                menu.Text = Ui.Text("Проверить обновления", "Check for updates");
             }
         }
     }
@@ -143,14 +143,14 @@ internal sealed class UpdateService : IDisposable
     {
         foreach (Asset asset in release.assets ?? new Asset[0])
             if (asset.name == name) return asset;
-        throw new InvalidDataException("В релизе отсутствует " + name + ".");
+        throw new InvalidDataException(Ui.Text("В релизе отсутствует ", "The release is missing ") + name + ".");
     }
 
     private static void ValidateAsset(Asset asset, string tag)
     {
         string expected = "https://github.com/" + Repository + "/releases/download/" + tag + "/" + asset.name;
         if (!String.Equals(asset.browser_download_url, expected, StringComparison.Ordinal))
-            throw new InvalidDataException("Некорректный адрес обновления.");
+            throw new InvalidDataException(Ui.Text("Некорректный адрес обновления.", "Invalid update URL."));
     }
 
     private static bool IsHash(string value)
@@ -174,25 +174,25 @@ internal sealed class UpdateService : IDisposable
     {
         try
         {
-            if (args.Length != 4 || !IsHash(args[3])) throw new InvalidDataException("Некорректный запрос обновления.");
+            if (args.Length != 4 || !IsHash(args[3])) throw new InvalidDataException(Ui.Text("Некорректный запрос обновления.", "Invalid update request."));
             string target = Path.GetFullPath(args[1]);
             string directory = Path.GetDirectoryName(Application.ExecutablePath);
             string staged = Path.Combine(directory, "MicndVol.new.exe");
             if (String.Equals(target, Application.ExecutablePath, StringComparison.OrdinalIgnoreCase) ||
                 !String.Equals(Path.GetFileName(target), "MicndVol.exe", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("Некорректный путь программы.");
+                throw new InvalidDataException(Ui.Text("Некорректный путь программы.", "Invalid application path."));
             if (!String.Equals(Hash(staged), args[3], StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("Файл обновления повреждён.");
+                throw new InvalidDataException(Ui.Text("Файл обновления повреждён.", "The update file is corrupt."));
             AssemblyName.GetAssemblyName(staged);
             int parentId;
-            if (!Int32.TryParse(args[2], out parentId)) throw new InvalidDataException("Некорректный процесс.");
+            if (!Int32.TryParse(args[2], out parentId)) throw new InvalidDataException(Ui.Text("Некорректный процесс.", "Invalid process."));
             try
             {
                 using (Process parent = Process.GetProcessById(parentId))
                 {
                     if (!String.Equals(parent.MainModule.FileName, target, StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidDataException("Обновляется другое приложение.");
-                    if (!parent.WaitForExit(30000)) throw new IOException("Закройте MicndVol и повторите обновление.");
+                        throw new InvalidDataException(Ui.Text("Обновляется другое приложение.", "The running process is a different application."));
+                    if (!parent.WaitForExit(30000)) throw new IOException(Ui.Text("Закройте MicndVol и повторите обновление.", "Close MicndVol and try again."));
                 }
             }
             catch (ArgumentException) { } // The parent has already exited.
@@ -200,7 +200,7 @@ internal sealed class UpdateService : IDisposable
             bool acquired;
             using (var mutex = new Mutex(true, @"Local\MicndVol.Update", out acquired))
             {
-                if (!acquired) throw new IOException("Другое обновление уже выполняется.");
+                if (!acquired) throw new IOException(Ui.Text("Другое обновление уже выполняется.", "Another update is already in progress."));
                 string replacement = target + ".new";
                 string backup = target + ".bak";
                 try
@@ -221,7 +221,7 @@ internal sealed class UpdateService : IDisposable
                             Thread.Sleep(250);
                         }
                     }
-                    if (!replaced) throw new IOException("Не удалось заменить программу.");
+                    if (!replaced) throw new IOException(Ui.Text("Не удалось заменить программу.", "Could not replace the application."));
                     try
                     {
                         Process.Start(new ProcessStartInfo(target) { WorkingDirectory = Path.GetDirectoryName(target) });
@@ -241,8 +241,8 @@ internal sealed class UpdateService : IDisposable
         }
         catch (Exception error)
         {
-            MessageBox.Show("Обновление не установлено.\n\n" + error.Message +
-                "\n\nПрежняя версия и настройки сохранены.", "MicndVol", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(Ui.Text("Обновление не установлено.\n\n", "The update could not be installed.\n\n") + error.Message +
+                Ui.Text("\n\nПрежняя версия и настройки сохранены.", "\n\nYour previous version and settings were kept."), "MicndVol", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }
 

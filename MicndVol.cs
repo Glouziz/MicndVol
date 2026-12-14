@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -118,7 +118,7 @@ internal sealed class TrayWindow : Form
         title.SetBounds(20, 15, 250, 26);
         Controls.Add(title);
         close.Text = "✕";
-        close.AccessibleName = "Закрыть окно";
+        close.AccessibleName = Ui.Text("Закрыть окно", "Close panel");
         close.FlatStyle = FlatStyle.Flat;
         close.FlatAppearance.BorderSize = 0;
         close.FlatAppearance.MouseOverBackColor = Color.FromArgb(196, 43, 28);
@@ -128,14 +128,14 @@ internal sealed class TrayWindow : Form
         close.MouseLeave += delegate { close.ForeColor = ThemeText; };
         close.Click += delegate { ClosePopup(); };
         Controls.Add(close);
-        AddLabel("Микрофон", 27, 63, 300);
+        AddLabel(Ui.Text("Микрофон", "Microphone"), 27, 63, 300);
         ConfigureCombo(microphones, 89, Flow.Capture);
-        AddLabel("Громкость", 27, 129, 210);
+        AddLabel(Ui.Text("Громкость", "Volume"), 27, 129, 210);
         percent.SetBounds(278, 129, 71, 23);
         percent.TextAlign = ContentAlignment.TopRight;
         Controls.Add(percent);
         volume.SetBounds(27, 150, 326, 33);
-        volume.AccessibleName = "Громкость микрофона";
+        volume.AccessibleName = Ui.Text("Громкость микрофона", "Microphone volume");
         volume.Scroll += delegate
         {
             if (microphoneId == null) return;
@@ -149,7 +149,7 @@ internal sealed class TrayWindow : Form
         volume.MouseCaptureChanged += delegate { if (!volume.Capture) FlushVolume(); };
         Controls.Add(volume);
 
-        hold.Text = "Зафиксировать громкость микрофона";
+        hold.Text = Ui.Text("Зафиксировать громкость микрофона", "Lock microphone volume");
         hold.SetBounds(27, 186, 326, 28);
         Controls.Add(hold);
         hold.AccessibleDescription = FixationTip.Description;
@@ -157,14 +157,14 @@ internal sealed class TrayWindow : Form
         hold.MouseEnter += delegate { QueueFixationTip(); };
         hold.MouseMove += delegate { QueueFixationTip(); };
         hold.MouseLeave += delegate { HideFixationTip(); };
-        AddLabel("Вывод звука", 27, 240, 310);
+        AddLabel(Ui.Text("Вывод звука", "Audio output"), 27, 240, 310);
         ConfigureCombo(speakers, 266, Flow.Render);
-        AddLabel("Громкость", 27, 306, 210);
+        AddLabel(Ui.Text("Громкость", "Volume"), 27, 306, 210);
         outputPercent.SetBounds(278, 306, 71, 23);
         outputPercent.TextAlign = ContentAlignment.TopRight;
         Controls.Add(outputPercent);
         outputVolume.SetBounds(27, 327, 326, 33);
-        outputVolume.AccessibleName = "Громкость вывода звука";
+        outputVolume.AccessibleName = Ui.Text("Громкость вывода звука", "Output volume");
         outputVolume.Scroll += delegate
         {
             if (speakerId == null) return;
@@ -179,7 +179,7 @@ internal sealed class TrayWindow : Form
         status.SetBounds(20, 371, 340, 23);
         status.ForeColor = Color.Firebrick;
         status.AutoEllipsis = true;
-        status.AccessibleName = "Состояние";
+        status.AccessibleName = Ui.Text("Состояние", "Status");
         Controls.Add(status);
         Resize += delegate { SetPopupShape(); };
         SetPopupShape();
@@ -201,13 +201,13 @@ internal sealed class TrayWindow : Form
         lightTaskbar = ReadLightTaskbar();
         icon = CreateIcon(lightTaskbar);
         Icon = icon;
-        menu.Items.Add("Открыть MicndVol", null, delegate { Open(Cursor.Position); });
-        var updateItem = new ToolStripMenuItem("Проверить обновления");
+        menu.Items.Add(Ui.Text("Открыть MicndVol", "Open MicndVol"), null, delegate { Open(Cursor.Position); });
+        var updateItem = new ToolStripMenuItem(Ui.Text("Проверить обновления", "Check for updates"));
         updates = new UpdateService(updateItem);
         updateItem.Click += delegate { updates.Check(true); };
         menu.Items.Add(updateItem);
-        menu.Items.Add("Выход", null, delegate { Application.ExitThread(); });
-        tray = new NotifyIcon { Text = "MicndVol — микрофон и звук", Icon = icon, ContextMenuStrip = menu, Visible = true };
+        menu.Items.Add(Ui.Text("Выход", "Exit"), null, delegate { Application.ExitThread(); });
+        tray = new NotifyIcon { Text = Ui.Text("MicndVol — микрофон и звук", "MicndVol — microphone and sound"), Icon = icon, ContextMenuStrip = menu, Visible = true };
         tray.MouseClick += delegate(object sender, MouseEventArgs e)
         {
             if (e.Button != MouseButtons.Left) return;
@@ -347,7 +347,7 @@ internal sealed class TrayWindow : Form
             TextRenderer.DrawText(e.Graphics, combo.Items[e.Index].ToString(), combo.Font, textBounds,
                 ThemeText, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         };
-        combo.AccessibleName = flow == Flow.Capture ? "Микрофон" : "Динамики / наушники";
+        combo.AccessibleName = flow == Flow.Capture ? Ui.Text("Микрофон", "Microphone") : Ui.Text("Динамики / наушники", "Speakers / headphones");
         combo.DropDown += delegate
         {
             Run(delegate { RefreshDevices(combo, flow); });
@@ -558,7 +558,7 @@ internal sealed class TrayWindow : Form
         {
             combo.Items.Clear();
             foreach (Device device in devices) combo.Items.Add(device);
-            if (devices.Count == 0) combo.Items.Add("Устройства не найдены");
+            if (devices.Count == 0) combo.Items.Add(Ui.Text("Устройства не найдены", "No devices found"));
             SelectDevice(combo, current);
         }
         finally { combo.EndUpdate(); }
@@ -662,7 +662,7 @@ internal sealed class TrayWindow : Form
         }
         catch (UnauthorizedAccessException)
         {
-            MessageBox.Show(this, "Windows не разрешила сохранить настройки MicndVol.", "MicndVol");
+            MessageBox.Show(this, Ui.Text("Windows не разрешила сохранить настройки MicndVol.", "Windows did not allow MicndVol to save its settings."), "MicndVol");
         }
     }
 
@@ -675,7 +675,7 @@ internal sealed class TrayWindow : Form
         }
         catch (COMException error)
         {
-            status.Text = "Ошибка звука (0x" + error.ErrorCode.ToString("X8") + ")";
+            status.Text = Ui.Text("Ошибка звука (0x", "Audio error (0x") + error.ErrorCode.ToString("X8") + ")";
         }
     }
 
@@ -749,7 +749,7 @@ internal sealed class TrayWindow : Form
 
 internal sealed class FixationTip : Form
 {
-    public const string Description = "Фиксирует громкость на уровне ползунка.\nЕсли другое приложение изменит её,\nMicndVol вернёт выбранный уровень.";
+    public static readonly string Description = Ui.Text("Фиксирует громкость на уровне ползунка.\nЕсли другое приложение изменит её,\nMicndVol вернёт выбранный уровень.", "Keeps the microphone at the selected level.\nIf another app changes it, MicndVol restores it.");
     private const TextFormatFlags TextFlags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
     private Color outline;
     private int padding;
@@ -955,5 +955,16 @@ internal sealed class VolumeSlider : Control
         int previous = level;
         Value = value;
         if (level != previous && Scroll != null) Scroll(this, EventArgs.Empty);
+    }
+}
+
+internal static class Ui
+{
+    private static readonly bool Russian = System.Globalization.CultureInfo.CurrentUICulture
+        .TwoLetterISOLanguageName == "ru";
+
+    public static string Text(string russian, string english)
+    {
+        return Russian ? russian : english;
     }
 }
