@@ -88,6 +88,7 @@ internal sealed class TrayWindow : Form
     private bool dark;
     private Color surface;
     private bool updating;
+    private bool restoringLock;
     private int target;
     private string microphoneId;
     private string speakerId;
@@ -185,17 +186,24 @@ internal sealed class TrayWindow : Form
 
         hold.CheckedChanged += delegate
         {
-            if (!hold.Checked) return;
+            if (restoringLock || microphoneId == null) return;
             Run(delegate
             {
                 string current = audio.DefaultId(Flow.Capture);
-                if (current == null || current != microphoneId)
+                if (current != microphoneId)
                 {
-                    hold.Checked = false;
                     UpdateVolume();
                     return;
                 }
-                try { target = audio.Volume(current, null); }
+                try
+                {
+                    if (hold.Checked) target = audio.Volume(current, null);
+                    using (RegistryKey key = Registry.CurrentUser.CreateSubKey(DeviceSettingsPath(Flow.Capture, current)))
+                    {
+                        if (hold.Checked) key.SetValue("Volume", target);
+                        key.SetValue("Locked", hold.Checked ? 1 : 0);
+                    }
+                }
                 catch (COMException)
                 {
                     hold.Checked = false;
@@ -253,16 +261,9 @@ internal sealed class TrayWindow : Form
         {
             if (animation.Enabled) return;
             RefreshTrayIcon();
-            if ((Visible && opening) || hold.Checked)
-                Run(delegate
-                {
-                    if (!volume.Capture) UpdateVolume();
-                    if (Visible && opening)
-                    {
-                        if (dark != ReadDarkTheme()) ApplyTheme();
-                        if (!outputVolume.Capture) UpdateOutputVolume();
-                    }
-                });
+            if (!volume.Capture) Run(delegate { UpdateVolume(); });
+            if (!outputVolume.Capture) Run(delegate { UpdateOutputVolume(); });
+            if (Visible && opening && dark != ReadDarkTheme()) ApplyTheme();
         };
         timer.Start();
         updateDelay.Interval = 20000;
@@ -310,14 +311,22 @@ internal sealed class TrayWindow : Form
             Run(delegate
             {
                 if (id == audio.DefaultId(Flow.Capture))
+                {
                     audio.SetVolume(id, pendingMicLevel);
+                    SaveVolume(Flow.Capture, id, pendingMicLevel);
+                }
             });
         }
         if (pendingSpeakerId != null)
         {
             string id = pendingSpeakerId;
             pendingSpeakerId = null;
-            Run(delegate { audio.SetVolume(id, pendingSpeakerLevel); });
+            Run(delegate
+            {
+                if (id != audio.DefaultId(Flow.Render)) return;
+                audio.SetVolume(id, pendingSpeakerLevel);
+                SaveVolume(Flow.Render, id, pendingSpeakerLevel);
+            });
         }
     }
 
@@ -578,15 +587,18 @@ internal sealed class TrayWindow : Form
     private void UpdateOutputVolume()
     {
         string id = audio.DefaultId(Flow.Render);
-        speakerId = id;
+        bool changed = id != speakerId;
+        if (!changed && !Visible) return;
         if (!speakers.DroppedDown) SelectDevice(speakers, id);
         outputVolume.Enabled = id != null;
         if (id == null)
         {
+            speakerId = null;
             outputPercent.Text = "—";
             return;
         }
-        int level = audio.Volume(id, null);
+        int level = audio.Volume(id, changed ? ReadVolume(Flow.Render, id) : null);
+        speakerId = id;
         if (!outputVolume.Capture) outputVolume.Value = level;
         outputPercent.Text = level + "%";
     }
@@ -611,23 +623,57 @@ internal sealed class TrayWindow : Form
     private void UpdateVolume()
     {
         string id = audio.DefaultId(Flow.Capture);
-        if (id != microphoneId) hold.Checked = false;
+        bool changed = id != microphoneId;
+        if (!changed && !Visible && !hold.Checked) return;
         if (Visible && !microphones.DroppedDown) SelectDevice(microphones, id);
-        microphoneId = id;
         volume.Enabled = hold.Enabled = id != null;
         if (id == null)
         {
+            microphoneId = null;
+            RestoreLock(false);
             percent.Text = "—";
             return;
         }
 
-        int level = audio.Volume(id, null);
-        if (hold.Checked && level != target)
+        int level = audio.Volume(id, changed ? ReadVolume(Flow.Capture, id) : null);
+        if (changed)
         {
-            level = audio.Volume(id, target);
+            using (RegistryKey key = Registry.CurrentUser.OpenSubKey(DeviceSettingsPath(Flow.Capture, id)))
+                RestoreLock(key != null && Equals(key.GetValue("Locked"), 1));
+            target = level;
+            microphoneId = id;
         }
+        if (hold.Checked && level != target)
+            level = audio.Volume(id, target);
         if (!volume.Capture) volume.Value = level;
         percent.Text = level + "%";
+    }
+
+    private void RestoreLock(bool locked)
+    {
+        restoringLock = true;
+        try { hold.Checked = locked; }
+        finally { restoringLock = false; }
+    }
+
+    private static string DeviceSettingsPath(Flow flow, string id)
+    {
+        return @"Software\MicVol\Devices\" + flow + @"\" + id;
+    }
+
+    private static int? ReadVolume(Flow flow, string id)
+    {
+        using (RegistryKey key = Registry.CurrentUser.OpenSubKey(DeviceSettingsPath(flow, id)))
+        {
+            var level = key == null ? null : key.GetValue("Volume") as int?;
+            return level >= 0 && level <= 100 ? level : null;
+        }
+    }
+
+    private static void SaveVolume(Flow flow, string id, int level)
+    {
+        using (RegistryKey key = Registry.CurrentUser.CreateSubKey(DeviceSettingsPath(flow, id)))
+            key.SetValue("Volume", level);
     }
 
 
@@ -641,6 +687,10 @@ internal sealed class TrayWindow : Form
         catch (COMException error)
         {
             status.Text = Ui.Text("Ошибка звука (0x", "Audio error (0x") + error.ErrorCode.ToString("X8") + ")";
+        }
+        catch (UnauthorizedAccessException)
+        {
+            status.Text = Ui.Text("Нет доступа к настройкам громкости.", "Cannot access saved volume settings.");
         }
     }
 
@@ -714,7 +764,7 @@ internal sealed class TrayWindow : Form
 
 internal sealed class FixationTip : Form
 {
-    public static readonly string Description = Ui.Text("Возвращает выбранную громкость,\nесли её меняет другое приложение.\nСбрасывается при смене микрофона или выходе.", "Restores the selected microphone level\nif another app changes it.\nResets when you switch microphones or exit.");
+    public static readonly string Description = Ui.Text("Возвращает выбранную громкость,\nесли её меняет другое приложение.\nСохраняется для этого микрофона.", "Restores the selected microphone level\nif another app changes it.\nSaved for this microphone.");
     private const TextFormatFlags TextFlags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
     private Color outline;
     private int padding;
@@ -869,7 +919,7 @@ internal sealed class VolumeSlider : Control
         if (e.Button != MouseButtons.Left) return;
         Focus();
         Capture = true;
-        SetFromPointer(e.X);
+        SetFromPointer(e.X, true);
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
@@ -884,9 +934,9 @@ internal sealed class VolumeSlider : Control
         base.OnMouseUp(e);
     }
 
-    private void SetFromPointer(int x)
+    private void SetFromPointer(int x, bool commit = false)
     {
-        ChangeLevel((int)Math.Round(100.0 * (x - Inset) / Math.Max(1, Width - 2 * Inset)));
+        ChangeLevel((int)Math.Round(100.0 * (x - Inset) / Math.Max(1, Width - 2 * Inset)), commit);
     }
 
     protected override bool IsInputKey(Keys keyData)
@@ -909,17 +959,17 @@ internal sealed class VolumeSlider : Control
             case Keys.PageDown: ChangeLevel(level - 5); break;
             case Keys.PageUp: ChangeLevel(level + 5); break;
             case Keys.Home: ChangeLevel(0); break;
-            case Keys.End: ChangeLevel(100); break;
+            case Keys.End: ChangeLevel(100, true); break;
             default: base.OnKeyDown(e); return;
         }
         e.Handled = true;
     }
 
-    private void ChangeLevel(int value)
+    private void ChangeLevel(int value, bool commit = false)
     {
         int previous = level;
         Value = value;
-        if (level != previous && Scroll != null) Scroll(this, EventArgs.Empty);
+        if ((commit || level != previous) && Scroll != null) Scroll(this, EventArgs.Empty);
     }
 }
 

@@ -6,7 +6,7 @@ MicndVol is a Windows 10 and 11 tray utility for choosing audio devices and adju
 
 - Choose your microphone, speakers, or headphones from the tray.
 - Adjust input and output volume independently.
-- Lock microphone volume to restore it if another application changes it. The lock resets when you switch microphones or exit.
+- Save volume and microphone lock settings per device. MicndVol restores saved levels at startup and when you switch devices.
 - Use light or dark mode based on your Windows settings.
 
 ## Download and use
