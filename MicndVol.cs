@@ -37,6 +37,10 @@ internal static class Program
             return;
         }
 
+        if(args.Length==1 && args[0]=="--install-voice") {
+            try { Cable.Install(); }
+            catch(Exception ex) { MessageBox.Show(ex.Message,"MicndVol"); }
+        }
         bool first;
         using (var instance = new Mutex(true, @"Local\MicVol.Tray", out first))
         {
@@ -56,7 +60,7 @@ internal static class Program
     }
 }
 
-internal sealed class TrayWindow : Form
+internal sealed partial class TrayWindow : Form
 {
     private readonly Audio audio = new Audio();
     private readonly NotifyIcon tray;
@@ -97,6 +101,57 @@ internal sealed class TrayWindow : Form
     private int pendingMicLevel;
     private int pendingSpeakerLevel;
 
+    // Explorer creates a per-executable entry asynchronously on Windows 11.
+    private int visibilityAttempts = 10;
+
+    private void ShowTrayIconOnce()
+    {
+        if (visibilityAttempts <= 0) return;
+        visibilityAttempts--;
+        try
+        {
+            using (var settings = Registry.CurrentUser.CreateSubKey(@"Software\MicVol"))
+            using (var icons = Registry.CurrentUser.OpenSubKey(@"Control Panel\NotifyIconSettings"))
+            {
+                string path = Application.ExecutablePath;
+                if (icons == null || string.Equals(settings.GetValue("TrayPath") as string, path,
+                                                   StringComparison.OrdinalIgnoreCase))
+                {
+                    visibilityAttempts = 0;
+                    return;
+                }
+                foreach (string name in icons.GetSubKeyNames())
+                {
+                    using (var entry = icons.OpenSubKey(name))
+                    {
+                        if (entry == null || !string.Equals(entry.GetValue("ExecutablePath") as string,
+                                                            path, StringComparison.OrdinalIgnoreCase)) continue;
+                        bool initialize = entry.GetValue("IsPromoted") == null;
+                        if (initialize)
+                        {
+                            using (var writable = icons.OpenSubKey(name, true))
+                            {
+                                if (writable == null) return;
+                                writable.SetValue("IsPromoted", 1, RegistryValueKind.DWord);
+                            }
+                        }
+                        settings.SetValue("TrayPath", path);
+                        visibilityAttempts = 0;
+                        if (initialize)
+                        {
+                            tray.Visible = false;
+                            tray.Visible = true;
+                        }
+                        return;
+                    }
+                }
+            }
+        }
+        catch (UnauthorizedAccessException) { visibilityAttempts = 0; }
+        catch (System.Security.SecurityException) { visibilityAttempts = 0; }
+        catch (IOException) { }
+    }
+
     public TrayWindow()
     {
         Text = "MicndVol";
@@ -112,7 +167,7 @@ internal sealed class TrayWindow : Form
         KeyPreview = true;
 
         var title = new Label { Text = "MicndVol", Font = new Font(Font, FontStyle.Bold) };
-        title.SetBounds(20, 15, 250, 26);
+        title.SetBounds(20, 15, 100, 26);
         Controls.Add(title);
         close.Text = "✕";
         close.AccessibleName = Ui.Text("Закрыть окно", "Close panel");
@@ -178,6 +233,7 @@ internal sealed class TrayWindow : Form
         status.AutoEllipsis = true;
         status.AccessibleName = Ui.Text("Состояние", "Status");
         Controls.Add(status);
+        ConfigureVoice();
         Resize += delegate { SetPopupShape(); };
         SetPopupShape();
         ApplyTheme();
@@ -260,11 +316,14 @@ internal sealed class TrayWindow : Form
         timer.Tick += delegate
         {
             if (animation.Enabled) return;
+            ShowTrayIconOnce();
             RefreshTrayIcon();
             if (!volume.Capture) Run(delegate { UpdateVolume(); });
             if (!outputVolume.Capture) Run(delegate { UpdateOutputVolume(); });
+            RefreshVoice();
             if (Visible && opening && dark != ReadDarkTheme()) ApplyTheme();
         };
+        ShowTrayIconOnce();
         timer.Start();
         updateDelay.Interval = 20000;
         updateDelay.Tick += delegate
@@ -450,6 +509,7 @@ internal sealed class TrayWindow : Form
                 if (!speakers.DroppedDown) RefreshDevices(speakers, Flow.Render);
                 if (!volume.Capture) UpdateVolume();
                 if (!outputVolume.Capture) UpdateOutputVolume();
+                RefreshVoice();
                 SizeDeviceList(microphones);
                 SizeDeviceList(speakers);
             });
@@ -484,12 +544,15 @@ internal sealed class TrayWindow : Form
                 ? surface : BackColor;
         }
         microphones.BackColor = speakers.BackColor = dark ? Color.FromArgb(59, 61, 67) : Color.FromArgb(232, 238, 246);
-        foreach (VolumeSlider slider in new[] { volume, outputVolume })
+        foreach (VolumeSlider slider in new[] { volume, outputVolume, processedVolume })
         {
             slider.Accent = dark ? Color.FromArgb(127, 192, 255) : Color.FromArgb(0, 100, 191);
             slider.Rail = dark ? Color.FromArgb(113, 118, 129) : Color.FromArgb(161, 174, 193);
             slider.Invalidate();
         }
+        levelsTab.BackColor = processingPage ? BackColor : surface;
+        voiceTab.BackColor = processingPage ? surface : BackColor;
+        (processingPage ? voiceTab : levelsTab).ForeColor = volume.Accent;
         status.ForeColor = dark ? Color.LightSalmon : Color.Firebrick;
         if (help.Visible) ShowFixationTip();
         Invalidate();
@@ -562,6 +625,7 @@ internal sealed class TrayWindow : Form
     private void RefreshDevices(ComboBox combo, Flow flow)
     {
         List<Device> devices = audio.Devices(flow);
+        devices.RemoveAll(Cable.IsCable);
         string current = audio.DefaultId(flow);
         combo.BeginUpdate();
         try
@@ -587,6 +651,8 @@ internal sealed class TrayWindow : Form
     private void UpdateOutputVolume()
     {
         string id = audio.DefaultId(Flow.Render);
+        if (id != null && id != speakerId &&
+            audio.Devices(Flow.Render).Exists(d => d.Id == id && Cable.IsCable(d))) id = null;
         bool changed = id != speakerId;
         if (!changed && !Visible) return;
         if (!speakers.DroppedDown) SelectDevice(speakers, id);
@@ -623,6 +689,8 @@ internal sealed class TrayWindow : Form
     private void UpdateVolume()
     {
         string id = audio.DefaultId(Flow.Capture);
+        if (id != null && id != microphoneId &&
+            audio.Devices(Flow.Capture).Exists(d => d.Id == id && Cable.IsCable(d))) id = null;
         bool changed = id != microphoneId;
         if (!changed && !Visible && !hold.Checked) return;
         if (Visible && !microphones.DroppedDown) SelectDevice(microphones, id);
@@ -698,7 +766,7 @@ internal sealed class TrayWindow : Form
     {
         if (disposing)
         {
-            timer.Dispose();
+            StopVoice(); timer.Dispose();
             updateDelay.Dispose();
             updates.Dispose();
             volumeWrites.Dispose();

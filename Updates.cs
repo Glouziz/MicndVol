@@ -69,7 +69,7 @@ internal sealed class UpdateService : IDisposable
             ValidateAsset(executable, release.tag_name);
             ValidateAsset(checksum, release.tag_name);
             if (MessageBox.Show(Ui.Text("Доступна версия ", "Version available: ") + latest.ToString(3) +
-                Ui.Text(".\n\nСкачать и установить обновление? MicndVol перезапустится, настройки сохранятся.", ".\n\nDownload and install the update? MicndVol will restart and keep your settings."),
+                Ui.Text(".\n\nСкачать и установить обновление? MicndVol закроется и запустит установщик. Настройки сохранятся.", ".\n\nDownload and install the update? MicndVol will close and open the installer. Your settings will be kept."),
                 Ui.Text("Обновление MicndVol", "MicndVol update"), MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes)
                 return;
 
@@ -201,42 +201,8 @@ internal sealed class UpdateService : IDisposable
             using (var mutex = new Mutex(true, @"Local\MicndVol.Update", out acquired))
             {
                 if (!acquired) throw new IOException(Ui.Text("Другое обновление уже выполняется.", "Another update is already in progress."));
-                string replacement = target + ".new";
-                string backup = target + ".bak";
-                try
-                {
-                    File.Copy(staged, replacement, true);
-                    bool replaced = false;
-                    for (int attempt = 0; attempt < 20; attempt++)
-                    {
-                        try
-                        {
-                            File.Replace(replacement, target, backup, true);
-                            replaced = true;
-                            break;
-                        }
-                        catch (IOException)
-                        {
-                            if (attempt == 19) throw;
-                            Thread.Sleep(250);
-                        }
-                    }
-                    if (!replaced) throw new IOException(Ui.Text("Не удалось заменить программу.", "Could not replace the application."));
-                    try
-                    {
-                        Process.Start(new ProcessStartInfo(target) { WorkingDirectory = Path.GetDirectoryName(target) });
-                    }
-                    catch
-                    {
-                        File.Copy(backup, target, true);
-                        throw;
-                    }
-                    File.Delete(staged);
-                }
-                finally
-                {
-                    if (File.Exists(replacement)) File.Delete(replacement);
-                }
+                // Releases now contain the installer, including both audio libraries.
+                Process.Start(new ProcessStartInfo(staged) { WorkingDirectory = directory });
             }
         }
         catch (Exception error)

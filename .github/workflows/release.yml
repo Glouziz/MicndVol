@@ -24,7 +24,7 @@ jobs:
       - name: Build
         shell: pwsh
         run: |
-          $version = '1.0.0'
+          $version = '1.1.0'
           if ($env:GITHUB_REF_TYPE -eq 'tag') {
             $version = $env:GITHUB_REF_NAME.TrimStart('v')
           }
@@ -46,6 +46,6 @@ jobs:
           if ($LASTEXITCODE -eq 0) {
             gh release upload $env:GITHUB_REF_NAME dist/MicndVol.exe dist/MicndVol.exe.sha256 --clobber
           } else {
-            gh release create $env:GITHUB_REF_NAME dist/MicndVol.exe dist/MicndVol.exe.sha256 --verify-tag --title "MicndVol $env:GITHUB_REF_NAME" --generate-notes
+            gh release create $env:GITHUB_REF_NAME dist/MicndVol.exe dist/MicndVol.exe.sha256 --verify-tag --title "MicndVol $env:GITHUB_REF_NAME" --notes-file RELEASE.md
           }
           if ($LASTEXITCODE -ne 0) { throw 'Release failed' }

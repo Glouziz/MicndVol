@@ -1,4 +1,4 @@
-using System.Reflection;
+﻿using System.Reflection;
 
 [assembly: AssemblyTitle("MicndVol")]
 [assembly: AssemblyProduct("MicndVol")]

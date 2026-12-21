@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 
@@ -15,12 +15,13 @@ internal sealed class Device
 
 internal sealed class Audio : IDisposable
 {
-    private readonly IDeviceEnumerator enumerator = (IDeviceEnumerator)new DeviceEnumerator();
+    // Share the COM activation type with NAudio to avoid duplicate RCW casts.
+    private readonly IDeviceEnumerator enumerator = (IDeviceEnumerator)Activator.CreateInstance(typeof(NAudio.CoreAudioApi.MMDeviceEnumerator).Assembly.GetType("NAudio.CoreAudioApi.Interfaces.MMDeviceEnumeratorComObject"));
 
-    public string DefaultId(Flow flow)
+    public string DefaultId(Flow flow, int role = 0)
     {
         IDevice device;
-        int result = enumerator.GetDefaultAudioEndpoint(flow, 0, out device);
+        int result = enumerator.GetDefaultAudioEndpoint(flow, role, out device);
         if (result == unchecked((int)0x80070490)) return null;
         Marshal.ThrowExceptionForHR(result);
         try { return device.GetId(); }
@@ -86,13 +87,33 @@ internal sealed class Audio : IDisposable
         finally { Marshal.ReleaseComObject(device); }
     }
 
-    public void SetDefault(string id)
+    public void RenameMicrophone(string id, string label)
+    {
+        SetEndpointText(id, new PropertyKey { Format = new Guid("B3F8FA53-0004-438E-9003-51A46E139BFC"), Id = 6 }, "MicndVol");
+        SetEndpointText(id, new PropertyKey { Format = new Guid("A45C254E-DF1C-4EFD-8020-67D146A850E0"), Id = 2 }, label);
+    }
+
+    private static void SetEndpointText(string id, PropertyKey key, string name)
+    {
+        var policy = (IPolicyConfig)new PolicyConfig();
+
+        var value = new PropVariant { Type = 31, Pointer = Marshal.StringToCoTaskMemUni(name) };
+        try { policy.SetPropertyValue(id, 0, ref key, ref value); }
+        finally
+        {
+            PropVariantClear(ref value);
+            Marshal.ReleaseComObject(policy);
+        }
+    }
+
+    public void SetDefault(string id, int? onlyRole = null)
     {
         var policy = (IPolicyConfig)new PolicyConfig();
         try
         {
             // Console, multimedia and communications are separate Windows defaults.
-            for (int role = 0; role < 3; role++) policy.SetDefaultEndpoint(id, role);
+            for (int role = 0; role < 3; role++)
+                if (!onlyRole.HasValue || onlyRole.Value == role) policy.SetDefaultEndpoint(id, role);
         }
         finally { Marshal.ReleaseComObject(policy); }
     }
@@ -119,8 +140,7 @@ internal struct PropVariant
     private IntPtr unionPadding;
 }
 
-[ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
-internal class DeviceEnumerator { }
+
 
 [ComImport, Guid("870AF99C-171D-4F9E-AF0D-E63DF40C2BC9")]
 internal class PolicyConfig { }
@@ -183,7 +203,6 @@ internal interface IPolicyConfig
     void GetShareMode();
     void SetShareMode();
     void GetPropertyValue();
-    void SetPropertyValue();
+    void SetPropertyValue([MarshalAs(UnmanagedType.LPWStr)] string id, int effectsStore, ref PropertyKey key, ref PropVariant value);
     void SetDefaultEndpoint([MarshalAs(UnmanagedType.LPWStr)] string id, int role);
 }
-
