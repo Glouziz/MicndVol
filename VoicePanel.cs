@@ -6,6 +6,8 @@ using Microsoft.Win32;
 
 internal sealed partial class TrayWindow
 {
+    readonly ComboBox sourceCombo = new ComboBox();
+    readonly Label sourceLabel = new Label();
     readonly Button levelsTab=new Button(), voiceTab=new Button(), installCable=new Button();
     readonly CheckBox echo=new CheckBox(), noise=new CheckBox();
     readonly Label routeInfo=new Label(), destination=new Label();
@@ -28,10 +30,15 @@ internal sealed partial class TrayWindow
         ConfigureTab(voiceTab,Ui.Text("Обработка","Processing"),194,116,true);
         echo.Text=Ui.Text("Эхоподавление","Echo cancellation");
         noise.Text=Ui.Text("Шумоподавление","Noise suppression");
-        echo.SetBounds(27,58,326,27);
-        noise.SetBounds(27,86,326,27);
-        routeInfo.SetBounds(27,115,326,42);
-        destination.SetBounds(27,158,326,61);
+        sourceLabel.Text = Ui.Text("Физический микрофон для обработки", "Physical microphone for processing");
+        sourceLabel.SetBounds(27,56,326,22);
+        ConfigureCombo(sourceCombo, 78, Flow.Capture);
+        sourceCombo.AccessibleName = sourceLabel.Text;
+        echo.SetBounds(27,111,156,26);
+        noise.SetBounds(184,111,169,26);
+        routeInfo.SetBounds(27,138,326,22);
+        routeInfo.AutoEllipsis = true;
+        destination.SetBounds(27,162,326,59);
         processedTitle.Text = Ui.Text("Громкость обработанного микрофона", "Processed microphone volume");
         processedTitle.SetBounds(27,244,268,24);
         processedPercent.SetBounds(295,244,58,24);
@@ -50,7 +57,7 @@ internal sealed partial class TrayWindow
             catch(Exception ex) { MessageBox.Show(ex.Message,"MicndVol"); }
             RefreshVoice();
         };
-        voiceControls=new Control[]{echo,noise,routeInfo,destination,installCable,processedTitle,processedPercent,processedVolume,processedLock};
+        voiceControls=new Control[]{sourceLabel,sourceCombo,echo,noise,routeInfo,destination,installCable,processedTitle,processedPercent,processedVolume,processedLock};
         Controls.AddRange(voiceControls);
         echo.Checked=Equals(Registry.GetValue(Settings,"Echo",0),1);
         noise.Checked=Equals(Registry.GetValue(Settings,"Noise",0),1);
@@ -144,7 +151,7 @@ internal sealed partial class TrayWindow
             bool ready=input!=null && output!=null;
             installCable.Visible=processingPage && !ready;
             UpdateProcessedVolume(output, ready, enabled);
-            destination.Text=ready ? Ui.Text("Микрофон для игры или звонка\n(выбирать в самой игре/программе):\n","Microphone for games or calls\n(select in the game or app):\n")+output.Name :
+            destination.Text=ready ? Ui.Text("В игре, программе или настройках\nввода Windows выбери:\n","Select in the game, app or Windows\ninput settings:\n")+output.Name :
                 Ui.Text("Для передачи голоса в игру нужен VB-CABLE от VB-Audio. Donationware · www.vb-cable.com","Requires VB-CABLE by VB-Audio. Donationware · www.vb-cable.com");
             if(!enabled || !ready) {
                 StopVoice();
@@ -153,7 +160,7 @@ internal sealed partial class TrayWindow
             }
             if(microphoneId==null || microphoneId==output.Id || speakerId==input.Id || (echo.Checked && speakerId==null)) {
                 StopVoice();
-                routeInfo.Text=Ui.Text("На вкладке «Звук» выбери физический микрофон и колонки, не MicndVol.","On the Audio tab, select a physical microphone and speakers, not MicndVol.");
+                routeInfo.Text=Ui.Text("Выбери микрофон и устройство вывода.","Select a microphone and playback device.");
                 return;
             }
             string key=microphoneId+speakerId+input.Id+echo.Checked+noise.Checked;

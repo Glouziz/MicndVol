@@ -245,7 +245,7 @@ internal sealed partial class TrayWindow : Form
             if (restoringLock || microphoneId == null) return;
             Run(delegate
             {
-                string current = audio.DefaultId(Flow.Capture);
+                string current = PhysicalSource();
                 if (current != microphoneId)
                 {
                     UpdateVolume();
@@ -300,7 +300,7 @@ internal sealed partial class TrayWindow : Form
         };
         KeyDown += delegate(object sender, KeyEventArgs e)
         {
-            if (e.KeyCode == Keys.Escape && !microphones.DroppedDown && !speakers.DroppedDown)
+            if (e.KeyCode == Keys.Escape && !microphones.DroppedDown && !sourceCombo.DroppedDown && !speakers.DroppedDown)
             {
                 ClosePopup();
                 e.Handled = true;
@@ -369,7 +369,7 @@ internal sealed partial class TrayWindow : Form
             pendingMicId = null;
             Run(delegate
             {
-                if (id == audio.DefaultId(Flow.Capture))
+                if (id == PhysicalSource())
                 {
                     audio.SetVolume(id, pendingMicLevel);
                     SaveVolume(Flow.Capture, id, pendingMicLevel);
@@ -427,8 +427,13 @@ internal sealed partial class TrayWindow : Form
             if (updating || !(combo.SelectedItem is Device)) return;
             Run(delegate
             {
-                try { audio.SetDefault(((Device)combo.SelectedItem).Id); }
-                finally { SelectDevice(combo, audio.DefaultId(flow)); }
+                try
+                {
+                    string selected = ((Device)combo.SelectedItem).Id;
+                    if (flow == Flow.Capture) ChooseSource(selected);
+                    else audio.SetDefault(selected);
+                }
+                finally { SelectDevice(combo, flow == Flow.Capture ? PhysicalSource() : audio.DefaultId(flow)); }
                 if (flow == Flow.Capture) UpdateVolume();
                 else UpdateOutputVolume();
             });
@@ -506,6 +511,7 @@ internal sealed partial class TrayWindow : Form
             Run(delegate
             {
                 if (!microphones.DroppedDown) RefreshDevices(microphones, Flow.Capture);
+                if (!sourceCombo.DroppedDown) RefreshDevices(sourceCombo, Flow.Capture);
                 if (!speakers.DroppedDown) RefreshDevices(speakers, Flow.Render);
                 if (!volume.Capture) UpdateVolume();
                 if (!outputVolume.Capture) UpdateOutputVolume();
@@ -543,7 +549,7 @@ internal sealed partial class TrayWindow : Form
             control.BackColor = control.Top > close.Bottom && control != status
                 ? surface : BackColor;
         }
-        microphones.BackColor = speakers.BackColor = dark ? Color.FromArgb(59, 61, 67) : Color.FromArgb(232, 238, 246);
+        sourceCombo.BackColor = microphones.BackColor = speakers.BackColor = dark ? Color.FromArgb(59, 61, 67) : Color.FromArgb(232, 238, 246);
         foreach (VolumeSlider slider in new[] { volume, outputVolume, processedVolume })
         {
             slider.Accent = dark ? Color.FromArgb(127, 192, 255) : Color.FromArgb(0, 100, 191);
@@ -626,7 +632,7 @@ internal sealed partial class TrayWindow : Form
     {
         List<Device> devices = audio.Devices(flow);
         devices.RemoveAll(Cable.IsCable);
-        string current = audio.DefaultId(flow);
+        string current = flow == Flow.Capture ? PhysicalSource() : audio.DefaultId(flow);
         combo.BeginUpdate();
         try
         {
@@ -686,11 +692,43 @@ internal sealed partial class TrayWindow : Form
         finally { updating = false; }
     }
 
+    private string savedSource = Registry.GetValue(Settings, "PhysicalSource", null) as string;
+
+    private void RememberSource(string id)
+    {
+        if (savedSource == id) return;
+        Registry.SetValue(Settings, "PhysicalSource", id);
+        savedSource = id;
+    }
+
+    private string PhysicalSource()
+    {
+        string current = audio.DefaultId(Flow.Capture);
+        if (current == null || current == microphoneId) return current;
+        var devices = audio.Devices(Flow.Capture);
+        Device endpoint = devices.Find(d => d.Id == current);
+        if (endpoint == null) return null;
+        if (!Cable.IsCable(endpoint))
+        {
+            RememberSource(current);
+            return current;
+        }
+        // Never start recording an arbitrary microphone when the saved source is missing.
+        return devices.Exists(d => d.Id == savedSource && !Cable.IsCable(d)) ? savedSource : null;
+    }
+
+    private void ChooseSource(string id)
+    {
+        string current = audio.DefaultId(Flow.Capture);
+        if (!audio.Devices(Flow.Capture).Exists(d => d.Id == current && Cable.IsCable(d)))
+            audio.SetDefault(id);
+        RememberSource(id);
+    }
+
     private void UpdateVolume()
     {
-        string id = audio.DefaultId(Flow.Capture);
-        if (id != null && id != microphoneId &&
-            audio.Devices(Flow.Capture).Exists(d => d.Id == id && Cable.IsCable(d))) id = null;
+        string id = PhysicalSource();
+        if (Visible && !sourceCombo.DroppedDown) SelectDevice(sourceCombo, id);
         bool changed = id != microphoneId;
         if (!changed && !Visible && !hold.Checked) return;
         if (Visible && !microphones.DroppedDown) SelectDevice(microphones, id);
